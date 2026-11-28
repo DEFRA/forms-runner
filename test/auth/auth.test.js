@@ -535,6 +535,73 @@ describe('sign in routes and sign out routes', () => {
     expect(genuine.headers.location).toBe(RETURN_PATH)
   })
 
+  describe('a sign in that expired at the provider', () => {
+    const EXPIRED_CALLBACK_URL = `/auth/callback?error=login_required&error_description=expired&state=state-1&iss=${encodeURIComponent(ISSUER)}`
+
+    it('starts a new sign in for the same page', async () => {
+      const login = await startSignIn()
+      const cookie = getCookieHeader(login, ['session'])
+
+      const response = await server.inject({
+        method: 'GET',
+        url: EXPIRED_CALLBACK_URL,
+        headers: { ...cookie, host: 'localhost:3009' }
+      })
+
+      expect(response.statusCode).toBe(StatusCodes.MOVED_TEMPORARILY)
+      expect(response.headers.location).toBe(AUTHORIZATION_URL)
+      expect(client.buildAuthorizationUrlWithPAR).toHaveBeenCalledTimes(2)
+      expect(client.authorizationCodeGrant).not.toHaveBeenCalled()
+
+      mockSuccessfulExchange()
+
+      const callback = await server.inject({
+        method: 'GET',
+        url: CALLBACK_URL,
+        headers: cookie
+      })
+
+      expect(callback.statusCode).toBe(StatusCodes.MOVED_TEMPORARILY)
+      expect(callback.headers.location).toBe(RETURN_PATH)
+    })
+
+    it('refuses the error when its state does not match the sign in this session started', async () => {
+      const login = await startSignIn()
+
+      const response = await server.inject({
+        method: 'GET',
+        url: '/auth/callback?error=login_required&state=someone-elses-state',
+        headers: getCookieHeader(login, ['session'])
+      })
+
+      expect(response.statusCode).toBe(StatusCodes.FORBIDDEN)
+      expect(client.buildAuthorizationUrlWithPAR).toHaveBeenCalledTimes(1)
+    })
+
+    it('refuses the error when this session has no sign in to restart', async () => {
+      const response = await server.inject({
+        method: 'GET',
+        url: EXPIRED_CALLBACK_URL
+      })
+
+      expect(response.statusCode).toBe(StatusCodes.FORBIDDEN)
+      expect(client.buildAuthorizationUrlWithPAR).not.toHaveBeenCalled()
+    })
+
+    it('does not start a new sign in for any other error', async () => {
+      const login = await startSignIn()
+
+      const response = await server.inject({
+        method: 'GET',
+        url: '/auth/callback?error=access_denied&state=state-1',
+        headers: getCookieHeader(login, ['session'])
+      })
+
+      expect(response.statusCode).toBe(StatusCodes.FORBIDDEN)
+      expect(client.buildAuthorizationUrlWithPAR).toHaveBeenCalledTimes(1)
+    })
+  })
+
   it('consumes the transaction on a successful callback, so a replay of the same URL finds nothing', async () => {
     const login = await startSignIn()
     const cookie = getCookieHeader(login, ['session'])

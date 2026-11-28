@@ -93,6 +93,12 @@ const targetLinkUriSchema = Joi.string().custom((value, helpers) => {
   return value
 })
 
+/**
+ * The error the provider sends to the callback when the sign-in expired
+ * before the citizen finished it (OpenID Connect Core, section 3.1.2.6)
+ */
+const SIGN_IN_EXPIRED_ERROR = 'login_required'
+
 const signOutStateSchema = Joi.object({
   slug: slugSchema,
   previewMode: stateSchema.optional(),
@@ -291,7 +297,7 @@ export default [
     }
   }),
   /**
-   * @satisfies {ServerRoute<{ Query: { code?: string, state?: string } }>}
+   * @satisfies {ServerRoute<{ Query: { code?: string, state?: string, error?: string } }>}
    */
   ({
     method: 'GET',
@@ -314,6 +320,23 @@ export default [
         )
 
         throw Boom.forbidden('Sign in could not be completed')
+      }
+
+      // The provider sends `login_required` when the citizen took too long
+      // to sign in and the provider has deleted the sign-in. The citizen
+      // still wants the page they were going to, so a new sign in starts for
+      // it. That sign in replaces this transaction.
+      if (request.query.error === SIGN_IN_EXPIRED_ERROR) {
+        logger.info(
+          signInEvent(
+            'sign-in-callback',
+            SignInOutcome.Failure,
+            'signInExpiredAtProvider'
+          ),
+          '[signInRestarted] The sign in expired at the provider, so a new sign in has started'
+        )
+
+        return startSignIn(request, h, transaction.returnUrl)
       }
 
       const oidcConfig = await request.server.app.oidc.getConfig()
@@ -409,7 +432,8 @@ export default [
         // state, so this route accepts keys it does not name.
         query: Joi.object({
           code: Joi.string().optional(),
-          state: Joi.string().optional()
+          state: Joi.string().optional(),
+          error: Joi.string().optional()
         }).unknown(true)
       }
     }
