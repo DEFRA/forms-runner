@@ -46,6 +46,7 @@ import {
   getLanguageAndTitle,
   getPathAndQuery
 } from '~/src/server/helpers/auth-helper.js'
+import { sessionNames } from '~/src/server/helpers/session-names.js'
 import { t as runnerT } from '~/src/server/i18n/index.js'
 import { returnUrlSchema } from '~/src/server/models/common.js'
 import { getFormTranslator } from '~/src/server/routes/save-and-exit.js'
@@ -92,6 +93,30 @@ const targetLinkUriSchema = Joi.string().custom((value, helpers) => {
 
   return value
 })
+
+/**
+ * The error the provider sends to the callback when the sign-in expired
+ * before the citizen finished it (OpenID Connect Core, section 3.1.2.6)
+ */
+const SIGN_IN_EXPIRED_ERROR = 'login_required'
+
+/**
+ * The authentication method the provider puts in the `amr` claim of the ID
+ * token when the citizen signed in through account recovery, which changes
+ * the email address of the account. It is agreed with forms-identity-ui.
+ */
+const ACCOUNT_RECOVERY_METHOD = 'recovery'
+
+/**
+ * Whether the sign-in went through account recovery. The claim comes from
+ * the ID token, which the provider signs, so the citizen cannot add it. This
+ * service always asks for a new login (`prompt=login`), so the claim is about
+ * this sign-in and not an earlier one.
+ * @param {unknown} amr - the `amr` claim of the ID token
+ */
+function isAccountRecovery(amr) {
+  return Array.isArray(amr) && amr.includes(ACCOUNT_RECOVERY_METHOD)
+}
 
 const signOutStateSchema = Joi.object({
   slug: slugSchema,
@@ -291,7 +316,7 @@ export default [
     }
   }),
   /**
-   * @satisfies {ServerRoute<{ Query: { code?: string, state?: string } }>}
+   * @satisfies {ServerRoute<{ Query: { code?: string, state?: string, error?: string } }>}
    */
   ({
     method: 'GET',
@@ -314,6 +339,23 @@ export default [
         )
 
         throw Boom.forbidden('Sign in could not be completed')
+      }
+
+      // The provider sends `login_required` when the citizen took too long
+      // to sign in and the provider has deleted the sign-in. The citizen
+      // still wants the page they were going to, so a new sign in starts for
+      // it. That sign in replaces this transaction.
+      if (request.query.error === SIGN_IN_EXPIRED_ERROR) {
+        logger.info(
+          signInEvent(
+            'sign-in-callback',
+            SignInOutcome.Failure,
+            'signInExpiredAtProvider'
+          ),
+          '[signInRestarted] The sign in expired at the provider, so a new sign in has started'
+        )
+
+        return startSignIn(request, h, transaction.returnUrl)
       }
 
       const oidcConfig = await request.server.app.oidc.getConfig()
@@ -380,6 +422,20 @@ export default [
           refreshToken: tokens.refresh_token,
           idToken: tokens.id_token
         })
+
+        // The next page the citizen sees shows this once in a success
+        // banner, wherever the sign in returns them to (see
+        // src/server/plugins/emailChangedNotification.ts)
+        if (isAccountRecovery(claims.amr)) {
+          request.yar.flash(
+            sessionNames.emailChangedNotification,
+            runnerT(
+              'signIn.emailChanged',
+              resolveLanguage(request.query, request.yar),
+              { email }
+            )
+          )
+        }
       } catch (err) {
         logger.error(
           {
@@ -409,7 +465,8 @@ export default [
         // state, so this route accepts keys it does not name.
         query: Joi.object({
           code: Joi.string().optional(),
-          state: Joi.string().optional()
+          state: Joi.string().optional(),
+          error: Joi.string().optional()
         }).unknown(true)
       }
     }

@@ -40,6 +40,7 @@ import { SummaryPageWithConfirmationEmailController } from '~/src/server/plugins
 import pluginAuth from '~/src/server/plugins/auth.js'
 import { configureBlankiePlugin } from '~/src/server/plugins/blankie.js'
 import { configureCrumbPlugin } from '~/src/server/plugins/crumb.js'
+import pluginEmailChangedNotification from '~/src/server/plugins/emailChangedNotification.js'
 import pluginErrorPages from '~/src/server/plugins/errorPages.js'
 import { context } from '~/src/server/plugins/nunjucks/context.js'
 import { paths } from '~/src/server/plugins/nunjucks/environment.js'
@@ -267,6 +268,7 @@ export async function createServer(routeConfig?: RouteConfig) {
   if (config.get('useSignInFeature')) {
     await server.register(pluginOidcClient)
     await server.register(pluginAuth)
+    await server.register(pluginEmailChangedNotification)
   }
 
   await server.register(pluginPulse)

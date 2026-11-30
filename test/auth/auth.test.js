@@ -535,6 +535,142 @@ describe('sign in routes and sign out routes', () => {
     expect(genuine.headers.location).toBe(RETURN_PATH)
   })
 
+  describe('a sign in that expired at the provider', () => {
+    const EXPIRED_CALLBACK_URL = `/auth/callback?error=login_required&error_description=expired&state=state-1&iss=${encodeURIComponent(ISSUER)}`
+
+    it('starts a new sign in for the same page', async () => {
+      const login = await startSignIn()
+      const cookie = getCookieHeader(login, ['session'])
+
+      const response = await server.inject({
+        method: 'GET',
+        url: EXPIRED_CALLBACK_URL,
+        headers: { ...cookie, host: 'localhost:3009' }
+      })
+
+      expect(response.statusCode).toBe(StatusCodes.MOVED_TEMPORARILY)
+      expect(response.headers.location).toBe(AUTHORIZATION_URL)
+      expect(client.buildAuthorizationUrlWithPAR).toHaveBeenCalledTimes(2)
+      expect(client.authorizationCodeGrant).not.toHaveBeenCalled()
+
+      mockSuccessfulExchange()
+
+      const callback = await server.inject({
+        method: 'GET',
+        url: CALLBACK_URL,
+        headers: cookie
+      })
+
+      expect(callback.statusCode).toBe(StatusCodes.MOVED_TEMPORARILY)
+      expect(callback.headers.location).toBe(RETURN_PATH)
+    })
+
+    it('refuses the error when its state does not match the sign in this session started', async () => {
+      const login = await startSignIn()
+
+      const response = await server.inject({
+        method: 'GET',
+        url: '/auth/callback?error=login_required&state=someone-elses-state',
+        headers: getCookieHeader(login, ['session'])
+      })
+
+      expect(response.statusCode).toBe(StatusCodes.FORBIDDEN)
+      expect(client.buildAuthorizationUrlWithPAR).toHaveBeenCalledTimes(1)
+    })
+
+    it('refuses the error when this session has no sign in to restart', async () => {
+      const response = await server.inject({
+        method: 'GET',
+        url: EXPIRED_CALLBACK_URL
+      })
+
+      expect(response.statusCode).toBe(StatusCodes.FORBIDDEN)
+      expect(client.buildAuthorizationUrlWithPAR).not.toHaveBeenCalled()
+    })
+
+    it('does not start a new sign in for any other error', async () => {
+      const login = await startSignIn()
+
+      const response = await server.inject({
+        method: 'GET',
+        url: '/auth/callback?error=access_denied&state=state-1',
+        headers: getCookieHeader(login, ['session'])
+      })
+
+      expect(response.statusCode).toBe(StatusCodes.FORBIDDEN)
+      expect(client.buildAuthorizationUrlWithPAR).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe('a sign in through account recovery', () => {
+    /**
+     * Completes a sign in whose ID token carries the given `amr` claim, and
+     * returns what the session holds after it
+     * @param {unknown} amr
+     * @param {string} [signInUrl]
+     */
+    async function signInWithAmr(amr, signInUrl = SIGN_IN_URL) {
+      const login = await server.inject({
+        method: 'GET',
+        url: signInUrl,
+        headers: { host: 'localhost:3009' }
+      })
+
+      jest.mocked(client.authorizationCodeGrant).mockResolvedValue(
+        /** @type {Awaited<ReturnType<typeof client.authorizationCodeGrant>>} */ (
+          /** @type {unknown} */ ({
+            ...mockTokens(),
+            claims: () => ({ iss: ISSUER, sub: SUB, email: EMAIL, amr })
+          })
+        )
+      )
+
+      const callback = await server.inject({
+        method: 'GET',
+        url: CALLBACK_URL,
+        headers: getCookieHeader(login, ['session'])
+      })
+
+      expect(callback.statusCode).toBe(StatusCodes.MOVED_TEMPORARILY)
+      expect(callback.headers.location).toBe(RETURN_PATH)
+
+      return readSession(login)
+    }
+
+    it('keeps a message for the next page that names the new email address', async () => {
+      const stored = await signInWithAmr(['sms', 'otp', 'recovery'])
+
+      expect(stored._flash).toEqual({
+        emailChangedNotification: [
+          'Your email address has been changed to citizen@example.com'
+        ]
+      })
+    })
+
+    it('keeps the message in Welsh for a citizen using the service in Welsh', async () => {
+      const stored = await signInWithAmr(
+        ['sms', 'otp', 'recovery'],
+        `${SIGN_IN_URL}&language=cy`
+      )
+
+      expect(stored._flash).toEqual({
+        emailChangedNotification: [
+          "Mae eich cyfeiriad e-bost wedi'i newid i citizen@example.com"
+        ]
+      })
+    })
+
+    it.each([
+      ['no amr', undefined],
+      ['an amr without account recovery', ['otp']],
+      ['an amr that is not a list', 'recovery']
+    ])('keeps no message for a sign in with %s', async (_name, amr) => {
+      const stored = await signInWithAmr(amr)
+
+      expect(stored._flash).toBeFalsy()
+    })
+  })
+
   it('consumes the transaction on a successful callback, so a replay of the same URL finds nothing', async () => {
     const login = await startSignIn()
     const cookie = getCookieHeader(login, ['session'])

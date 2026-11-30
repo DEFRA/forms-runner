@@ -122,6 +122,7 @@ declare module '@hapi/yar' {
   interface YarFlashes {
     [SAVE_AND_EXIT_PAYLOAD]: object
     [sessionNames.successNotification]: string
+    [sessionNames.emailChangedNotification]: string
     [sessionNames.validationFailure.deleteSavedForm]: ValidationFailure<{
       [CONFIRM_DELETE_NAME]: boolean
     }>

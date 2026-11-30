@@ -10,6 +10,7 @@ import * as client from 'openid-client'
 import { config } from '~/src/config/index.js'
 import { logger } from '~/src/server/common/helpers/logging/logger.js'
 import { FormRowStatus } from '~/src/server/constants.js'
+import { sessionNames } from '~/src/server/helpers/session-names.js'
 import { createServer } from '~/src/server/index.js'
 import { addInFlightForms } from '~/src/server/routes/homepage.js'
 import {
@@ -48,6 +49,8 @@ jest.mock('openid-client', () => ({
 
 const HOMEPAGE_URL = '/homepage/test-form'
 const NO_AUTH_URL = '/help/accessibility-statement/test-form'
+const FLASH_SEED_PATH = '/test/flash/email-changed'
+const EMAIL_CHANGED = 'Your email address has been changed to new@example.com'
 const EMAIL = 'citizen@example.com'
 const SUB = 'sub-1'
 const FORM_ID = fixtures.form.metadata.id
@@ -174,6 +177,18 @@ describe('per-form homepage', () => {
     })
 
     session = citizenSession(server)
+
+    // Keeps the message that the sign-in callback keeps after account
+    // recovery (see auth.test.js)
+    server.route({
+      method: 'POST',
+      path: FLASH_SEED_PATH,
+      options: { auth: false },
+      handler(request) {
+        request.yar.flash(sessionNames.emailChangedNotification, EMAIL_CHANGED)
+        return null
+      }
+    })
 
     await server.initialize()
   })
@@ -319,6 +334,35 @@ describe('per-form homepage', () => {
       'href',
       `/auth/sign-out?slug=test-form&returnUrl=${encodeURIComponent(HOMEPAGE_URL)}`
     )
+  })
+
+  describe('after the citizen has changed their email address through account recovery', () => {
+    it('shows the change in a success banner, on the first visit only', async () => {
+      const headers = await session.start(identity, tokenSet(300))
+      await server.inject({ method: 'POST', url: FLASH_SEED_PATH, headers })
+
+      const first = await renderResponse(server, {
+        method: 'GET',
+        url: HOMEPAGE_URL,
+        headers
+      })
+
+      const $banner = first.container.getByRole('alert')
+      expect($banner).toHaveClass('govuk-notification-banner--success')
+      expect(within($banner).getByText(EMAIL_CHANGED)).toBeInTheDocument()
+
+      const second = await renderResponse(server, {
+        method: 'GET',
+        url: HOMEPAGE_URL,
+        headers
+      })
+
+      expect(second.response.statusCode).toBe(StatusCodes.OK)
+      expect(second.container.queryByRole('alert')).not.toBeInTheDocument()
+      expect(
+        second.container.queryByText(EMAIL_CHANGED)
+      ).not.toBeInTheDocument()
+    })
   })
 
   describe('preview homepages', () => {
