@@ -1,9 +1,3 @@
-import {
-  type Request,
-  type ResponseObject,
-  type ResponseToolkit,
-  type ServerRegisterPluginObject
-} from '@hapi/hapi'
 import { StatusCodes } from 'http-status-codes'
 
 import { sessionNames } from '~/src/server/helpers/session-names.js'
@@ -11,10 +5,9 @@ import { sessionNames } from '~/src/server/helpers/session-names.js'
 /**
  * The source of a view response, which vision renders after onPreResponse.
  * Its context is merged over the view context of the server.
+ * @typedef {object} ViewSource
+ * @property {Record<string, unknown> | null} [context] - the view context
  */
-interface ViewSource {
-  context?: Record<string, unknown> | null
-}
 
 /**
  * Gives the message that the sign-in callback keeps after an account
@@ -29,18 +22,20 @@ interface ViewSource {
  *
  * Vision renders the view after onPreResponse, and yar saves the session in
  * its own onPreResponse, so this runs before yar's.
+ * @param {Request} request
+ * @param {ResponseToolkit} h
  */
-function addEmailChangedNotification(request: Request, h: ResponseToolkit) {
+function addEmailChangedNotification(request, h) {
   const { response } = request
 
   if ('isBoom' in response && response.isBoom) {
     return h.continue
   }
 
-  const view = response as ResponseObject
+  const view = /** @type {ResponseObject} */ (response)
 
   // Vision sets the variety to 'view', which hapi's types do not list
-  const variety = view.variety as string
+  const variety = /** @type {string} */ (view.variety)
 
   if (variety !== 'view' || view.statusCode !== StatusCodes.OK.valueOf()) {
     return h.continue
@@ -54,21 +49,28 @@ function addEmailChangedNotification(request: Request, h: ResponseToolkit) {
     .at(-1)
 
   if (message) {
-    const source = view.source as ViewSource
+    const source = /** @type {ViewSource} */ (view.source)
     source.context = { ...source.context, emailChangedNotification: message }
   }
 
   return h.continue
 }
 
-export default {
+export default /** @satisfies {ServerRegisterPluginObject<void>} */ ({
   plugin: {
     name: 'email-changed-notification',
     dependencies: ['@hapi/yar'],
+    /**
+     * @param {Server} server
+     */
     register(server) {
       server.ext('onPreResponse', addEmailChangedNotification, {
         before: ['@hapi/yar']
       })
     }
   }
-} satisfies ServerRegisterPluginObject<void>
+})
+
+/**
+ * @import { Request, ResponseObject, ResponseToolkit, Server, ServerRegisterPluginObject } from '@hapi/hapi'
+ */
