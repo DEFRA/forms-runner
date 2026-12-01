@@ -1,5 +1,8 @@
 import { setUserId } from '@defra/forms-common'
-import { checkFormStatus } from '@defra/forms-engine-plugin/engine/helpers.js'
+import {
+  checkFormStatus,
+  getCacheService
+} from '@defra/forms-engine-plugin/engine/helpers.js'
 import { stateSchema } from '@defra/forms-engine-plugin/schema.js'
 import { FormStatus, getErrorMessage, slugSchema } from '@defra/forms-model'
 import Boom from '@hapi/boom'
