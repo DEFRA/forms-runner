@@ -5,14 +5,10 @@ import {
 import { getAvailableLanguages } from '@defra/forms-engine-plugin'
 import { isAllowCopyEnabled } from '@defra/forms-model'
 import Boom from '@hapi/boom'
+import { StatusCodes } from 'http-status-codes'
 
 import { config } from '~/src/config/index.js'
-import {
-  EN_GB,
-  HTTP_NOT_FOUND,
-  SIGN_IN_PATH,
-  SessionKeys
-} from '~/src/server/constants.js'
+import { EN_GB, SIGN_IN_PATH, SessionKeys } from '~/src/server/constants.js'
 import { getInflightSessionKey } from '~/src/server/routes/save-and-exit-helper.js'
 import { getFormMetadataWithoutGuard } from '~/src/server/services/formMetadataGuards.js'
 
@@ -258,11 +254,7 @@ export async function getFormMetadataIfExists(slug) {
   try {
     return await getFormMetadataWithoutGuard(slug)
   } catch (err) {
-    if (
-      err instanceof Error &&
-      Boom.isBoom(err) &&
-      err.output.statusCode === HTTP_NOT_FOUND
-    ) {
+    if (Boom.isBoom(err, StatusCodes.NOT_FOUND)) {
       return undefined
     }
     throw err

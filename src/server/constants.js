@@ -14,8 +14,6 @@ export const SAVE_AND_EXIT_PAYLOAD = 'SAVE_AND_EXIT_PAYLOAD'
 export const EN_GB = 'en-GB'
 export const CY = 'cy'
 
-export const HTTP_NOT_FOUND = 404
-
 // Session keys
 export const SessionKeys = {
   REFERENCE_NUMBER: '$$__referenceNumber'
