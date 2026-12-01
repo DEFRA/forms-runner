@@ -184,7 +184,8 @@ async function startSignIn(request, h, returnUrl) {
       code_challenge: await client.calculatePKCECodeChallenge(codeVerifier),
       code_challenge_method: 'S256',
       ...(idToken && { id_token_hint: idToken }),
-      // These parameters are signed so cannot be manipulated.
+      // These parameters are sent securely server-to-server and a unique request_uri generated
+      // that maps to the param values, so cannot be manipulated.
       // It's therefore safe to pass here using PAR (Pushed Authorization Request).
       ...(formTitle && { service_name: formTitle }),
       ui_locales: language,
