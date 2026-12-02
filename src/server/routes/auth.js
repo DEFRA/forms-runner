@@ -1,5 +1,8 @@
 import { setUserId } from '@defra/forms-common'
-import { checkFormStatus } from '@defra/forms-engine-plugin/engine/helpers.js'
+import {
+  checkFormStatus,
+  getCacheService
+} from '@defra/forms-engine-plugin/engine/helpers.js'
 import { stateSchema } from '@defra/forms-engine-plugin/schema.js'
 import { FormStatus, getErrorMessage, slugSchema } from '@defra/forms-model'
 import Boom from '@hapi/boom'
@@ -162,6 +165,35 @@ async function endSignIn(request) {
 }
 
 /**
+ * Ends the sign-in, and then the whole session. The form's answers are kept
+ * apart from the session, under a key made from the session id, so they are
+ * dropped first, while the session still has the id that names them. The
+ * reset then drops the session itself and gives the browser a new id.
+ * @param {Pick<Request, 'server' | 'yar'>} request
+ * @param {{ slug: string, previewMode?: string }} [form] - the form the
+ *   citizen signed out of. A sign-out whose state is not valid names none, so
+ *   only the session ends.
+ */
+async function endSession(request, form) {
+  await endSignIn(request)
+
+  if (form) {
+    // The cache service builds the key from the route params, and this route
+    // has none, so it is given the ones the form's own routes would have.
+    const formRequest = /** @type {Request} */ (
+      /** @type {unknown} */ ({
+        yar: request.yar,
+        params: { slug: form.slug, state: form.previewMode }
+      })
+    )
+
+    await getCacheService(request.server).clearState(formRequest)
+  }
+
+  request.yar.reset()
+}
+
+/**
  * Starts a sign in at the provider. The callback finishes it and sends the
  * citizen to `returnUrl`.
  * @param {Pick<Request, 'server' | 'yar' | 'info' | 'query'>} request
@@ -209,7 +241,8 @@ async function startSignIn(request, h, returnUrl) {
       code_challenge: await client.calculatePKCECodeChallenge(codeVerifier),
       code_challenge_method: 'S256',
       ...(idToken && { id_token_hint: idToken }),
-      // These parameters are signed so cannot be manipulated.
+      // These parameters are sent securely server-to-server and a unique request_uri generated
+      // that maps to the param values, so cannot be manipulated.
       // It's therefore safe to pass here using PAR (Pushed Authorization Request).
       ...(formTitle && { service_name: formTitle }),
       ui_locales: language,
@@ -425,7 +458,7 @@ export default [
 
         // The next page the citizen sees shows this once in a success
         // banner, wherever the sign in returns them to (see
-        // src/server/plugins/emailChangedNotification.ts)
+        // src/server/plugins/emailChangedNotification.js)
         if (isAccountRecovery(claims.amr)) {
           request.yar.flash(
             sessionNames.emailChangedNotification,
@@ -483,7 +516,7 @@ export default [
       // A state that is not valid cannot show whether the citizen cancelled,
       // so sign them out.
       if (!state) {
-        await endSignIn(request)
+        await endSession(request)
         throw Boom.badRequest('Sign-out state is not valid')
       }
 
@@ -499,7 +532,7 @@ export default [
         return h.redirect(returnUrl)
       }
 
-      await endSignIn(request)
+      await endSession(request, { slug, previewMode })
 
       return h.view('auth/signed-out', {
         signInLink,

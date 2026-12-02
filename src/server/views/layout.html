@@ -182,7 +182,7 @@
     {% endblock %}
     <main class="govuk-main-wrapper {%- if mainClasses %} {{ mainClasses }}{% endif %}" id="main-content" {%- if mainLang %} lang="{{ mainLang }}"{% endif %}>
       {#- Set once, after an account recovery changed the email address
-          (see src/server/plugins/emailChangedNotification.ts) -#}
+          (see src/server/plugins/emailChangedNotification.js) -#}
       {% if emailChangedNotification %}
         <div class="govuk-grid-row">
           <div class="govuk-grid-column-two-thirds">

@@ -4,7 +4,7 @@ export const sessionNames = {
   },
   successNotification: /** @type {const} */ ('successNotification'),
   // Shown once by the layout on the next page the citizen sees (see
-  // src/server/plugins/emailChangedNotification.ts)
+  // src/server/plugins/emailChangedNotification.js)
   emailChangedNotification: /** @type {const} */ ('emailChangedNotification'),
   inFlightForms: /** @type {const} */ ('inFlightForms')
 }
