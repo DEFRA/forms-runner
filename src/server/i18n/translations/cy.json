@@ -281,6 +281,7 @@
     "advancedSettingsHeading": "Os ydych yn gosod terfynau ateb"
   },
   "signIn": {
+    "emailChanged": "Mae eich cyfeiriad e-bost wedi'i newid i [[email]]",
     "homepage": {
       "tabForms": "Ffurflenni",
       "tabSecurity": "Diogelwch",

@@ -198,7 +198,7 @@ export function formSlugFromPath(path) {
   const subPath = path.slice(found.length).split(/[?#]/)[0]
   const parts = subPath.split('/')
   if (subPath.startsWith('/preview/')) {
-    return parts[SLUG_POSITION_WITH_PREVIEW] // the slug is the fourth segment
+    return parts[SLUG_POSITION_WITH_PREVIEW] // the slug is the third segment
   }
   return parts[SLUG_POSITION_WITHOUT_PREVIEW] // the slug is the second segment
 }
