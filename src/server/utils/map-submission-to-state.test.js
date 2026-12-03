@@ -451,7 +451,8 @@ describe('mapValueToState', () => {
       },
       conditionEvaluations: [],
       recordCreatedAt: new Date('2026-11-02T13:23:28.461Z'),
-      expireAt: new Date('2028-05-02T12:23:28.461Z')
+      expireAt: new Date('2028-05-02T12:23:28.461Z'),
+      publicRetrievalId: '27bfa0e0-44f0-4307-a14d-8eba7df84913'
     }
 
     const componentTypes = /** @type {Record<string, ComponentType>} */ ({
