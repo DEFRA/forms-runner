@@ -281,7 +281,6 @@
     "advancedSettingsHeading": "If you set answer limits"
   },
   "signIn": {
-    "emailChanged": "Your email address has been changed to [[email]]",
     "homepage": {
       "tabForms": "Forms",
       "tabSecurity": "Security",

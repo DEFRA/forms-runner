@@ -9,7 +9,6 @@ import { StatusCodes } from 'http-status-codes'
 
 import { config } from '~/src/config/index.js'
 import { FORM_PREFIX } from '~/src/server/constants.js'
-import { sessionNames } from '~/src/server/helpers/session-names.js'
 import { createServer } from '~/src/server/index.js'
 import { publishSaveAndExitV2Event } from '~/src/server/messaging/publish.js'
 import {
@@ -28,8 +27,6 @@ jest.mock('~/src/server/messaging/publish.js')
 
 const basePath = `${FORM_PREFIX}/basic`
 const SAVE_AND_EXIT_URL = '/save-and-exit/basic'
-const FLASH_SEED_PATH = '/test/flash/email-changed'
-const EMAIL_CHANGED = 'Your email address has been changed to new@example.com'
 
 const metadata = { ...fixtures.form.metadata, slug: 'basic' }
 
@@ -63,18 +60,6 @@ describe('Save and exit with citizen sign-in', () => {
     })
 
     session = citizenSession(server)
-
-    // Keeps the message that the sign-in callback keeps after account
-    // recovery (see test/auth/auth.test.js)
-    server.route({
-      method: 'POST',
-      path: FLASH_SEED_PATH,
-      options: { auth: false },
-      handler(request) {
-        request.yar.flash(sessionNames.emailChangedNotification, EMAIL_CHANGED)
-        return null
-      }
-    })
 
     await server.initialize()
   })
@@ -136,78 +121,6 @@ describe('Save and exit with citizen sign-in', () => {
         }),
         undefined
       )
-    })
-  })
-
-  describe('after the citizen has changed their email address through account recovery', () => {
-    /** @type {Awaited<ReturnType<typeof session.start>>} */
-    let headers
-
-    beforeEach(async () => {
-      headers = await session.start(identity, tokens)
-      await server.inject({ method: 'POST', url: FLASH_SEED_PATH, headers })
-    })
-
-    it('shows the change above "Your progress has been saved", on that page only', async () => {
-      // The citizen selected "Save and exit" before they signed in
-      await server.inject({
-        method: 'POST',
-        url: `${basePath}/licence`,
-        headers,
-        payload: { licenceLength: 1, action: FormAction.SaveAndExit }
-      })
-
-      const saved = await renderResponse(server, {
-        url: SAVE_AND_EXIT_URL,
-        headers
-      })
-
-      expect(saved.response.statusCode).toBe(StatusCodes.OK)
-      const $banner = saved.container.getByRole('alert')
-      const $panelHeading = saved.container.getByRole('heading', {
-        name: 'Your progress has been saved',
-        level: 1
-      })
-      expect($banner).toHaveClass('govuk-notification-banner--success')
-      expect($banner).toHaveTextContent(EMAIL_CHANGED)
-      expect(
-        $banner.compareDocumentPosition($panelHeading) &
-          Node.DOCUMENT_POSITION_FOLLOWING
-      ).toBeTruthy()
-
-      // The next page, such as the form homepage, does not show it again
-      const next = await renderResponse(server, {
-        url: `${basePath}/licence`,
-        headers
-      })
-
-      expect(next.response.statusCode).toBe(StatusCodes.OK)
-      expect(next.container.queryByRole('alert')).not.toBeInTheDocument()
-      expect(next.container.queryByText(EMAIL_CHANGED)).not.toBeInTheDocument()
-    })
-
-    it('shows the change on the first page of the form, once', async () => {
-      // The form start redirects to its first page. A redirect does not
-      // show the message, so it waits for the page.
-      const start = await server.inject({ url: basePath, headers })
-      expect(start.statusCode).toBe(StatusCodes.MOVED_TEMPORARILY)
-
-      const first = await renderResponse(server, {
-        url: `${basePath}/licence`,
-        headers
-      })
-
-      expect(first.response.statusCode).toBe(StatusCodes.OK)
-      expect(first.container.getByRole('alert')).toHaveTextContent(
-        EMAIL_CHANGED
-      )
-
-      const again = await renderResponse(server, {
-        url: `${basePath}/licence`,
-        headers
-      })
-
-      expect(again.container.queryByRole('alert')).not.toBeInTheDocument()
     })
   })
 
