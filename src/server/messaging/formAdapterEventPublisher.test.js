@@ -49,7 +49,8 @@ const basePayload = {
       main: 'main-file-path',
       repeaters: {}
     }
-  }
+  },
+  publicRetrievalId: '27bfa0e0-44f0-4307-a14d-8eba7df84913'
 }
 
 describe('formAdapterEventPublisher', () => {
@@ -164,7 +165,8 @@ describe('formAdapterEventPublisher', () => {
               main: 'complex-file-path',
               repeaters: {}
             }
-          }
+          },
+          publicRetrievalId: '27bfa0e0-44f0-4307-a14d-8eba7df84913'
         })
 
       await publishFormAdapterEvent(complexPayload)
