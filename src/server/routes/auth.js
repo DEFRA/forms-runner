@@ -49,7 +49,6 @@ import {
   getLanguageAndTitle,
   getPathAndQuery
 } from '~/src/server/helpers/auth-helper.js'
-import { sessionNames } from '~/src/server/helpers/session-names.js'
 import { t as runnerT } from '~/src/server/i18n/index.js'
 import { returnUrlSchema } from '~/src/server/models/common.js'
 import { getFormTranslator } from '~/src/server/routes/save-and-exit.js'
@@ -107,24 +106,6 @@ const targetLinkUriSchema = Joi.string().custom((value, helpers) => {
  * before the citizen finished it (OpenID Connect Core, section 3.1.2.6)
  */
 const SIGN_IN_EXPIRED_ERROR = 'login_required'
-
-/**
- * The authentication method the provider puts in the `amr` claim of the ID
- * token when the citizen signed in through account recovery, which changes
- * the email address of the account. It is agreed with forms-identity-ui.
- */
-const ACCOUNT_RECOVERY_METHOD = 'recovery'
-
-/**
- * Whether the sign-in went through account recovery. The claim comes from
- * the ID token, which the provider signs, so the citizen cannot add it. This
- * service always asks for a new login (`prompt=login`), so the claim is about
- * this sign-in and not an earlier one.
- * @param {unknown} amr - the `amr` claim of the ID token
- */
-function isAccountRecovery(amr) {
-  return Array.isArray(amr) && amr.includes(ACCOUNT_RECOVERY_METHOD)
-}
 
 const signOutStateSchema = Joi.object({
   slug: slugSchema,
@@ -217,8 +198,6 @@ function exchangeAuthorizationCode(oidcConfig, transaction, search) {
  * stores the citizen's identity and tokens in the session.
  * @param {Yar} yar
  * @param {SignInTokens} tokens
- * @returns {{ claims: client.IDToken, email: string }} the ID token claims and
- *   the email address that was stored
  */
 function storeSignIn(yar, tokens) {
   const claims = tokens.claims()
@@ -262,32 +241,6 @@ function storeSignIn(yar, tokens) {
     refreshToken: tokens.refresh_token,
     idToken: tokens.id_token
   })
-
-  return { claims, email }
-}
-
-/**
- * When the sign in went through account recovery, which changes the email
- * address of the account, queues a notice of the new address. The next page
- * the citizen sees shows it once in a success banner, wherever the sign in
- * returns them to (see src/server/plugins/emailChangedNotification.js).
- * @param {Pick<Request, 'query' | 'yar'>} request
- * @param {client.IDToken} claims
- * @param {string} email - the account's email address after the sign in
- */
-function notifyIfEmailChanged(request, claims, email) {
-  if (!isAccountRecovery(claims.amr)) {
-    return
-  }
-
-  request.yar.flash(
-    sessionNames.emailChangedNotification,
-    runnerT(
-      'signIn.emailChanged',
-      resolveLanguage(request.query, request.yar),
-      { email }
-    )
-  )
 }
 
 /**
@@ -527,9 +480,7 @@ export default [
           request.url.search
         )
 
-        const { claims, email } = storeSignIn(request.yar, tokens)
-
-        notifyIfEmailChanged(request, claims, email)
+        storeSignIn(request.yar, tokens)
       } catch (err) {
         logger.error(
           {

@@ -145,59 +145,40 @@
     serviceNavigationParams: serviceNavigationParams
   }) }}
 {% endblock %}
-{#- The same as the main block of govuk/template.njk, with a banner above the
-    content of every page. -#}
-{% block main %}
-  <div class="govuk-width-container {%- if containerClasses %} {{ containerClasses }}{% endif %}">
-    {% block beforeContent %}
-      {% set feedbackLink = feedbackLink or config.feedbackLink %}
-      {% if phaseTag and  not hidePhaseBanner %}
-        {% set feedbackLinkHtml -%}
-          {% if feedbackLink %}
-            <a href="{{ currentPath if context.isForceAccess else feedbackLink }}" class="govuk-link govuk-link--no-visited-state" {%- if not context.isForceAccess %} target="_blank" rel="noopener noreferrer" {%- endif %}>
-              {{- tR('layout.phaseBanner.feedbackLinkNewTab') -}}
-            </a>
-          {% else %}
-            <a href="mailto:{{ config.feedbackViaEmail }}" class="govuk-link govuk-link--no-visited-state">
-              {{- tR('layout.phaseBanner.feedbackLinkEmail') -}}
-            </a>
-          {% endif %}
-        {%- endset %}
-
-        {% set stageKey = 'layout.phaseBanner.' + phaseTag + 'Stage' %}
-        {{ govukPhaseBanner({
-          tag: { text: tR(stageKey) | capitalize },
-          html: tR('layout.phaseBanner.text', { feedbackLink: feedbackLinkHtml })
-        }) }}
+{% block beforeContent %}
+  {% set feedbackLink = feedbackLink or config.feedbackLink %}
+  {% if phaseTag and  not hidePhaseBanner %}
+    {% set feedbackLinkHtml -%}
+      {% if feedbackLink %}
+        <a href="{{ currentPath if context.isForceAccess else feedbackLink }}" class="govuk-link govuk-link--no-visited-state" {%- if not context.isForceAccess %} target="_blank" rel="noopener noreferrer" {%- endif %}>
+          {{- tR('layout.phaseBanner.feedbackLinkNewTab') -}}
+        </a>
+      {% else %}
+        <a href="mailto:{{ config.feedbackViaEmail }}" class="govuk-link govuk-link--no-visited-state">
+          {{- tR('layout.phaseBanner.feedbackLinkEmail') -}}
+        </a>
       {% endif %}
-      {% if backLink %}
-        {{ govukBackLink({
-          text: tR('common.back'),
-          href: backLink.href
-        }) }}
-      {% endif %}
+    {%- endset %}
 
-      {% include "partials/language-selector.html" %}
+    {% set stageKey = 'layout.phaseBanner.' + phaseTag + 'Stage' %}
+    {{ govukPhaseBanner({
+      tag: { text: tR(stageKey) | capitalize },
+      html: tR('layout.phaseBanner.text', { feedbackLink: feedbackLinkHtml })
+    }) }}
+  {% endif %}
+  {% if backLink %}
+    {{ govukBackLink({
+      text: tR('common.back'),
+      href: backLink.href
+    }) }}
+  {% endif %}
 
-    {% endblock %}
-    <main class="govuk-main-wrapper {%- if mainClasses %} {{ mainClasses }}{% endif %}" id="main-content" {%- if mainLang %} lang="{{ mainLang }}"{% endif %}>
-      {#- Set once, after an account recovery changed the email address
-          (see src/server/plugins/emailChangedNotification.js) -#}
-      {% if emailChangedNotification %}
-        <div class="govuk-grid-row">
-          <div class="govuk-grid-column-two-thirds">
-            {{ govukNotificationBanner({
-              type: "success",
-              text: emailChangedNotification
-            }) }}
-          </div>
-        </div>
-      {% endif %}
-      {% block content %}
-        <h1 class="govuk-heading-l">Default page template</h1>
-      {% endblock %}
-    </main>
-  </div>
+  {% include "partials/language-selector.html" %}
+
+{% endblock %}
+
+{% block content %}
+  <h1 class="govuk-heading-l">Default page template</h1>
 {% endblock %}
 
 {% block bodyEnd %}
