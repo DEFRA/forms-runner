@@ -184,9 +184,13 @@ jobs:
 
   analysis:
     name: Analysis
-    if: ${{ always() }}
+    if: ${{ always() && (github.event.pull_request.head.repo.full_name == github.repository || github.event_name != 'pull_request') }}
     runs-on: ubuntu-24.04
     needs: [build, tasks]
+
+    permissions:
+      contents: read
+      id-token: write # Exchanged for a short-lived SonarQube Cloud token
 
     steps:
       - name: Check out code
@@ -202,8 +206,8 @@ jobs:
           key: test-unit-${{ runner.os }}-${{ github.sha }}
           path: coverage
 
+      - name: Authenticate with SonarQube Cloud
+        uses: SonarSource/sonarqube-auth-action@v1
+
       - name: SonarCloud Scan
-        uses: SonarSource/sonarqube-scan-action@v7
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        uses: SonarSource/sonarqube-scan-action@v8
