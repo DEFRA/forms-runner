@@ -82,6 +82,11 @@ const ISSUER_ORIGIN = URL.parse(ISSUER)?.origin
 const issuerSchema = Joi.string().valid(ISSUER)
 
 /**
+ * The `event.action` logged for the sign-in callback step
+ */
+const SIGN_IN_CALLBACK_ACTION = 'sign-in-callback'
+
+/**
  * The provider page to open after sign in. It is a full URL, so it must be
  * on the issuer's origin.
  */
@@ -95,6 +100,12 @@ const targetLinkUriSchema = Joi.string().custom((value, helpers) => {
 
   return value
 })
+
+/**
+ * The error the provider sends to the callback when the sign-in expired
+ * before the citizen finished it (OpenID Connect Core, section 3.1.2.6)
+ */
+const SIGN_IN_EXPIRED_ERROR = 'login_required'
 
 const signOutStateSchema = Joi.object({
   slug: slugSchema,
@@ -122,6 +133,114 @@ function parseAndValidateSignOutState(state) {
   const { error, value } = signOutStateSchema.validate(parsed)
 
   return error ? undefined : value
+}
+
+/**
+ * Returns the session's sign-in transaction when the callback belongs to it.
+ * `state` is the random value sign in generated and the provider sends back.
+ * It matches the one in this session when the callback belongs to this
+ * session's sign in. The transaction is read but not cleared, so a callback
+ * that does not match leaves it for the one that does.
+ * @param {Yar} yar
+ * @param {string} [state] - the state the provider sent back
+ * @returns {SignInTransaction}
+ */
+function getMatchingSignInTransaction(yar, state) {
+  const transaction = getSignInTransaction(yar)
+
+  if (!transaction || transaction.state !== state) {
+    logger.warn(
+      signInEvent(
+        SIGN_IN_CALLBACK_ACTION,
+        SignInOutcome.Failure,
+        transaction ? 'stateMismatch' : 'noTransactionInSession'
+      ),
+      '[signInRejected] Callback did not match a sign-in this session started'
+    )
+
+    throw Boom.forbidden('Sign in could not be completed')
+  }
+
+  return transaction
+}
+
+/**
+ * Exchanges the authorization code in the callback for tokens.
+ *
+ * The token request must repeat the exact redirect URI the sign-in request
+ * sent. That URI varies with the host the sign in started on, so it is read
+ * from the transaction rather than from the callback request, whose host and
+ * scheme a proxy may have changed. Only the query string, which holds the code
+ * and the state, is taken from the request.
+ * @param {client.Configuration} oidcConfig
+ * @param {SignInTransaction} transaction
+ * @param {string} search - the callback request's query string
+ * @returns {Promise<SignInTokens>}
+ */
+function exchangeAuthorizationCode(oidcConfig, transaction, search) {
+  const callbackUrl = new URL(transaction.redirectUri)
+  callbackUrl.search = search
+
+  return client.authorizationCodeGrant(
+    oidcConfig,
+    callbackUrl,
+    {
+      pkceCodeVerifier: transaction.codeVerifier,
+      expectedState: transaction.state,
+      expectedNonce: transaction.nonce
+    },
+    { resource: RESOURCE }
+  )
+}
+
+/**
+ * Checks that the token response carries everything the session needs, then
+ * stores the citizen's identity and tokens in the session.
+ * @param {Yar} yar
+ * @param {SignInTokens} tokens
+ */
+function storeSignIn(yar, tokens) {
+  const claims = tokens.claims()
+
+  if (!claims) {
+    throw new Error('Token response carried no ID token claims')
+  }
+
+  // A token bound to a resource cannot reach the userinfo endpoint, so the
+  // provider puts the scope's claims in the ID token instead.
+  const email = /** @type {string | undefined} */ (claims.email)
+
+  if (!email || !tokens.id_token) {
+    throw new Error('Provider did not return an email or ID token')
+  }
+
+  // The expiry is worked out from `expires_in` rather than from the access
+  // token's `exp` claim. The token is issued for forms-submission-api, so this
+  // service neither reads nor validates it.
+  if (
+    !tokens.access_token ||
+    !tokens.refresh_token ||
+    tokens.expires_in === undefined
+  ) {
+    throw new Error(
+      'Provider did not return an access token, refresh token or expiry'
+    )
+  }
+
+  setIdentity(yar, {
+    iss: claims.iss,
+    sub: claims.sub,
+    email,
+    ...(typeof claims.sid === 'string' && { sid: claims.sid })
+  })
+  setUserId(claims.sub)
+
+  setTokens(yar, {
+    accessToken: tokens.access_token,
+    accessTokenExpiresAt: Date.now() + tokens.expires_in * 1000,
+    refreshToken: tokens.refresh_token,
+    idToken: tokens.id_token
+  })
 }
 
 /**
@@ -324,101 +443,50 @@ export default [
     }
   }),
   /**
-   * @satisfies {ServerRoute<{ Query: { code?: string, state?: string } }>}
+   * @satisfies {ServerRoute<{ Query: { code?: string, state?: string, error?: string } }>}
    */
   ({
     method: 'GET',
     path: CALLBACK_PATH,
     async handler(request, h) {
-      const transaction = getSignInTransaction(request.yar)
+      const transaction = getMatchingSignInTransaction(
+        request.yar,
+        request.query.state
+      )
 
-      // `state` is the random value sign in generated and the provider sends
-      // back. It matches the one in this session when the callback belongs to
-      // this session's sign in. The transaction is read but not cleared, so a
-      // callback that does not match leaves it for the one that does.
-      if (!transaction || transaction.state !== request.query.state) {
-        logger.warn(
+      // The provider sends `login_required` when the citizen took too long
+      // to sign in and the provider has deleted the sign-in. The citizen
+      // still wants the page they were going to, so a new sign in starts for
+      // it. That sign in replaces this transaction.
+      if (request.query.error === SIGN_IN_EXPIRED_ERROR) {
+        logger.info(
           signInEvent(
-            'sign-in-callback',
+            SIGN_IN_CALLBACK_ACTION,
             SignInOutcome.Failure,
-            transaction ? 'stateMismatch' : 'noTransactionInSession'
+            'signInExpiredAtProvider'
           ),
-          '[signInRejected] Callback did not match a sign-in this session started'
+          '[signInRestarted] The sign in expired at the provider, so a new sign in has started'
         )
 
-        throw Boom.forbidden('Sign in could not be completed')
+        return startSignIn(request, h, transaction.returnUrl)
       }
 
       const oidcConfig = await request.server.app.oidc.getConfig()
 
       try {
-        // The token request must repeat the exact redirect URI the sign-in
-        // request sent. That URI varies with the host the sign in started on,
-        // so it is read from the transaction rather than from this request,
-        // whose host and scheme a proxy may have changed. Take only the query
-        // string, which holds the code and the state, from the request.
-        const callbackUrl = new URL(transaction.redirectUri)
-        callbackUrl.search = request.url.search
-
-        const tokens = await client.authorizationCodeGrant(
+        const tokens = await exchangeAuthorizationCode(
           oidcConfig,
-          callbackUrl,
-          {
-            pkceCodeVerifier: transaction.codeVerifier,
-            expectedState: transaction.state,
-            expectedNonce: transaction.nonce
-          },
-          { resource: RESOURCE }
+          transaction,
+          request.url.search
         )
 
-        const claims = tokens.claims()
-
-        if (!claims) {
-          throw new Error('Token response carried no ID token claims')
-        }
-
-        // A token bound to a resource cannot reach the userinfo endpoint, so
-        // the provider puts the scope's claims in the ID token instead.
-        const email = /** @type {string | undefined} */ (claims.email)
-
-        if (!email || !tokens.id_token) {
-          throw new Error('Provider did not return an email or ID token')
-        }
-
-        // The expiry is worked out from `expires_in` rather than from the
-        // access token's `exp` claim. The token is issued for
-        // forms-submission-api, so this service neither reads nor validates
-        // it.
-        if (
-          !tokens.access_token ||
-          !tokens.refresh_token ||
-          tokens.expires_in === undefined
-        ) {
-          throw new Error(
-            'Provider did not return an access token, refresh token or expiry'
-          )
-        }
-
-        setIdentity(request.yar, {
-          iss: claims.iss,
-          sub: claims.sub,
-          email,
-          ...(typeof claims.sid === 'string' && { sid: claims.sid })
-        })
-        setUserId(claims.sub)
-
-        setTokens(request.yar, {
-          accessToken: tokens.access_token,
-          accessTokenExpiresAt: Date.now() + tokens.expires_in * 1000,
-          refreshToken: tokens.refresh_token,
-          idToken: tokens.id_token
-        })
+        storeSignIn(request.yar, tokens)
       } catch (err) {
         logger.error(
           {
             err,
             ...signInEvent(
-              'sign-in-callback',
+              SIGN_IN_CALLBACK_ACTION,
               SignInOutcome.Failure,
               'codeExchangeFailed'
             )
@@ -442,7 +510,8 @@ export default [
         // state, so this route accepts keys it does not name.
         query: Joi.object({
           code: Joi.string().optional(),
-          state: Joi.string().optional()
+          state: Joi.string().optional(),
+          error: Joi.string().optional()
         }).unknown(true)
       }
     }
@@ -668,5 +737,11 @@ export default [
 
 /**
  * @import { Request, ResponseToolkit, ServerRoute } from '@hapi/hapi'
+ * @import { Yar } from '@hapi/yar'
  * @import { FormParams } from '@defra/forms-engine-plugin/types'
+ * @import { SignInTransaction } from '~/src/server/auth/accountSession.js'
+ */
+
+/**
+ * @typedef {client.TokenEndpointResponse & client.TokenEndpointResponseHelpers} SignInTokens
  */
